@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import subprocess
@@ -382,7 +383,22 @@ class GatewayKillswitch:
         secondary: str | None = None,
     ) -> dict[str, Any]:
         """Update settings. Disarms if currently armed (caller should re-arm with TX)."""
-        was_armed = False
+        if timeout_s is not None:
+            timeout_s = float(timeout_s)
+            if not math.isfinite(timeout_s) or timeout_s < 1:
+                raise ValueError("timeout_s must be finite and >= 1")
+        if interval_s is not None:
+            interval_s = float(interval_s)
+            if not math.isfinite(interval_s) or interval_s < 0.5:
+                raise ValueError("interval_s must be finite and >= 0.5")
+        if target is not None:
+            _parse_target_spec(target)
+        if secondary is not None:
+            for token in secondary.split(","):
+                token = token.strip()
+                if token and token.lower() not in ("auto", "lab", "eth1") and not _IPV4_RE.match(token):
+                    raise ValueError(f"invalid secondary killswitch target: {token}")
+
         with self._lock:
             was_armed = bool(self.status.get("armed"))
         if was_armed:
@@ -392,27 +408,15 @@ class GatewayKillswitch:
                 self.enabled = bool(enabled)
                 self.status["enabled"] = self.enabled
             if timeout_s is not None:
-                if float(timeout_s) < 1:
-                    raise ValueError("timeout_s must be >= 1")
-                self.timeout_s = float(timeout_s)
+                self.timeout_s = timeout_s
                 self.status["timeout_s"] = self.timeout_s
             if interval_s is not None:
-                if float(interval_s) < 0.5:
-                    raise ValueError("interval_s must be >= 0.5")
-                self.interval_s = float(interval_s)
+                self.interval_s = interval_s
                 self.status["interval_s"] = self.interval_s
             if target is not None:
-                _parse_target_spec(target)  # validate
                 self.target_spec = target.strip()
                 self.status["target_spec"] = self.target_spec or "auto"
             if secondary is not None:
-                # validate secondary tokens
-                for p in secondary.split(","):
-                    p = p.strip()
-                    if not p or p.lower() in ("auto", "lab", "eth1"):
-                        continue
-                    if not _IPV4_RE.match(p):
-                        raise ValueError(f"invalid secondary killswitch target: {p}")
                 self.secondary_spec = secondary.strip()
                 self.status["secondary_spec"] = self.secondary_spec
             # Refresh resolved preview
